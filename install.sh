@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
-VERSION="0.2.0"
+# VERSION is the release this installer downloads; tests/installer_version.rs
+# keeps it equal to Cargo.toml (override with NIRUWEBAPP_VERSION).
+VERSION="0.3.0"
 REPO="${NIRUWEBAPP_REPO:-nirucon/niruwebapp}"
 PREFIX="${NIRUWEBAPP_PREFIX:-${NIRU_PREFIX:-$HOME/.local}}"
 BIN="$PREFIX/bin"
@@ -13,6 +15,15 @@ managed_guard
 case "${1:-}" in
   --build) need cargo || die 'cargo required'; (cd "$(dirname "$0")" && cargo build --release --locked); install -d "$BIN"; install -m755 "$(dirname "$0")/target/release/niruwebapp" "$BIN/niruwebapp" ;;
   --uninstall) rm -f "$BIN/niruwebapp" ;;
-  "") d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; fetch "https://github.com/$REPO/releases/download/v$VERSION/niruwebapp" "$d/niruwebapp"; fetch "https://github.com/$REPO/releases/download/v$VERSION/SHA256SUMS" "$d/SHA256SUMS"; sum=$(sha256sum "$d/niruwebapp" | cut -d' ' -f1); grep -q "^$sum  niruwebapp$" "$d/SHA256SUMS" || die 'checksum mismatch'; install -d "$BIN"; install -m755 "$d/niruwebapp" "$BIN/niruwebapp"; say "Installed NIRUWEBAPP $VERSION" ;;
+  "")
+    tag="${NIRUWEBAPP_VERSION:-$VERSION}"
+    base="https://github.com/$REPO/releases/download/v$tag"
+    d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+    fetch "$base/niruwebapp" "$d/niruwebapp"; fetch "$base/SHA256SUMS" "$d/SHA256SUMS"
+    sum=$(sha256sum "$d/niruwebapp" | cut -d' ' -f1); grep -q "^$sum  niruwebapp$" "$d/SHA256SUMS" || die 'checksum mismatch'
+    chmod 755 "$d/niruwebapp"
+    got=$("$d/niruwebapp" --version 2>/dev/null | awk '{print $2}')
+    [ "$got" = "$tag" ] || die "expected NIRUWEBAPP $tag, got ${got:-nothing}"
+    install -d "$BIN"; install -m755 "$d/niruwebapp" "$BIN/niruwebapp"; say "Installed NIRUWEBAPP $tag" ;;
   *) die "unknown option $1" ;;
 esac
