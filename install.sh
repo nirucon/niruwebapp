@@ -2,7 +2,7 @@
 set -eu
 # VERSION is the release this installer downloads; tests/installer_version.rs
 # keeps it equal to Cargo.toml (override with NIRUWEBAPP_VERSION).
-VERSION="0.3.0"
+VERSION="0.4.0"
 REPO="${NIRUWEBAPP_REPO:-nirucon/niruwebapp}"
 PREFIX="${NIRUWEBAPP_PREFIX:-${NIRU_PREFIX:-$HOME/.local}}"
 BIN="$PREFIX/bin"

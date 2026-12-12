@@ -116,6 +116,14 @@ pub fn label_for<'a>(name: &str, others: impl IntoIterator<Item = &'a str>) -> S
     }
 }
 
+/// Nirufont Sans Bold, the suite's interface sans, where its installer puts
+/// it (the user's fonts, then the system's).
+const NIRUFONT_FILES: [&str; 2] = [
+    "~/.local/share/fonts/nirufont/NirufontSans-Bold.ttf",
+    "/usr/local/share/fonts/nirufont/NirufontSans-Bold.ttf",
+];
+
+/// The bold sans fonts used before Nirufont, kept as the fallback.
 const FONT_PATHS: [&str; 7] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
@@ -130,22 +138,50 @@ fn read_font(path: &Path) -> Option<FontVec> {
     FontVec::try_from_vec(std::fs::read(path).ok()?).ok()
 }
 
-/// A bold sans font: well-known paths first, then fontconfig.
-fn load_font() -> Option<FontVec> {
-    FONT_PATHS
+fn fc_match(pattern: &str) -> Option<String> {
+    let output = Command::new("fc-match")
+        .args(["-f", "%{file}", pattern])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !path.is_empty()).then_some(path)
+}
+
+/// True for Nirufont (its fonts carry the NIRUX logo at U+100000): fc-match
+/// always answers with some font, so the answer is checked.
+fn is_nirufont(font: &FontVec) -> bool {
+    font.glyph_id('\u{100000}').0 != 0
+}
+
+/// Nirufont Sans Bold when it is installed: its usual paths first, then
+/// fontconfig (only a bold Nirufont counts, not the regular face fontconfig
+/// may answer with).
+fn load_nirufont() -> Option<FontVec> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    NIRUFONT_FILES
         .iter()
-        .find_map(|path| read_font(Path::new(path)))
+        .filter_map(|p| match p.strip_prefix("~/") {
+            Some(rest) => home.as_ref().map(|h| h.join(rest)),
+            None => Some(Path::new(p).to_path_buf()),
+        })
+        .find_map(|p| read_font(&p))
         .or_else(|| {
-            let output = Command::new("fc-match")
-                .args(["-f", "%{file}", "sans-serif:bold"])
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            (!path.is_empty())
+            let path = fc_match("Nirufont Sans:bold")?;
+            path.ends_with("NirufontSans-Bold.ttf")
                 .then(|| read_font(Path::new(&path)))
                 .flatten()
         })
+        .filter(is_nirufont)
+}
+
+/// The bold sans used before Nirufont: the well-known DejaVu, Noto and
+/// Liberation paths, then fontconfig's bold sans-serif.
+fn load_fallback_font() -> Option<FontVec> {
+    FONT_PATHS
+        .iter()
+        .find_map(|path| read_font(Path::new(path)))
+        .or_else(|| read_font(Path::new(&fc_match("sans-serif:bold")?)))
 }
 
 /// 5×7 fallback glyphs when no TrueType font is installed.
@@ -285,22 +321,42 @@ fn shape_alpha(x: u32, y: u32) -> f32 {
 /// Draws letter icons with one font lookup for a batch.
 pub struct Painter {
     accent: u32,
-    font: Option<Option<FontVec>>,
+    nirufont: Option<Option<FontVec>>,
+    fallback: Option<Option<FontVec>>,
 }
 
 impl Painter {
     pub fn new(accent: u32) -> Self {
-        Self { accent, font: None }
+        Self {
+            accent,
+            nirufont: None,
+            fallback: None,
+        }
+    }
+
+    /// The first font that has every character of `label`: Nirufont Sans
+    /// Bold, else the old bold sans (each looked up once per batch); `None`
+    /// draws the bitmap letters.
+    fn font_for(&mut self, label: &str) -> Option<&FontVec> {
+        let covers = |f: &FontVec| label.chars().all(|ch| f.glyph_id(ch).0 != 0);
+        if self
+            .nirufont
+            .get_or_insert_with(load_nirufont)
+            .as_ref()
+            .is_some_and(covers)
+        {
+            return self.nirufont.as_ref()?.as_ref();
+        }
+        self.fallback
+            .get_or_insert_with(load_fallback_font)
+            .as_ref()
+            .filter(|f| covers(f))
     }
 
     /// RGBA pixels of a letter icon.
     pub fn pixels(&mut self, label: &str) -> Vec<u8> {
-        let font = self.font.get_or_insert_with(load_font);
-        let usable = font
-            .as_ref()
-            .filter(|font| label.chars().all(|ch| font.glyph_id(ch).0 != 0));
-        let coverage = label_coverage(label, usable);
         let accent = self.accent;
+        let coverage = label_coverage(label, self.font_for(label));
         let ink: u32 = if luminance(accent) > 0.55 {
             0x161618
         } else {
@@ -543,6 +599,31 @@ mod tests {
         let at = |x: usize, y: usize| &pixels[(y * SIZE as usize + x) * 4..][..4];
         assert_eq!(at(0, 0)[3], 0, "corner is transparent");
         assert_eq!(at(20, 64), [0x5a, 0x5a, 0x60, 255], "edge is accent");
+        let inked = pixels.chunks(4).filter(|p| p[0] > 0xc0).count();
+        assert!(inked > 300, "the letter is drawn ({inked} px)");
+    }
+
+    #[test]
+    fn nirufont_sans_bold_draws_the_letters_when_installed() {
+        let Some(font) = load_nirufont() else {
+            eprintln!("Nirufont is not installed: skipped");
+            return;
+        };
+        assert!(is_nirufont(&font));
+        let mut painter = Painter::new(0x5a5a60);
+        assert!(painter.font_for("Åä").is_some_and(is_nirufont));
+        let pixels = painter.pixels("Å");
+        let inked = pixels.chunks(4).filter(|p| p[0] > 0xc0).count();
+        assert!(inked > 300, "the letter is drawn ({inked} px)");
+    }
+
+    #[test]
+    fn without_nirufont_the_old_font_draws() {
+        let mut painter = Painter::new(0x5a5a60);
+        painter.nirufont = Some(None);
+        let font = painter.font_for("M");
+        assert!(font.is_none_or(|f| !is_nirufont(f)));
+        let pixels = painter.pixels("M");
         let inked = pixels.chunks(4).filter(|p| p[0] > 0xc0).count();
         assert!(inked > 300, "the letter is drawn ({inked} px)");
     }

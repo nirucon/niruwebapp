@@ -172,7 +172,11 @@ icon, expected class, running).
 
 Every web app gets a letter on a rounded square in the NIRUX accent colour of
 the selected theme; two web apps with the same first letter get two letters (Ch,
-Cl, Co). `--fetch-icon` is an explicit opt-in: it asks the site over HTTPS for
+Cl, Co). The letters are drawn in Nirufont Sans Bold, the suite's interface sans;
+without Nirufont they are drawn in DejaVu Sans Bold (or Noto Sans or Liberation
+Sans Bold) as before, and a letter none of them has gets a small built-in bitmap
+letter. `niruwebapp refresh` redraws existing letter icons in the current font.
+`--fetch-icon` is an explicit opt-in: it asks the site over HTTPS for
 `/apple-touch-icon.png`, then `/favicon.ico`, with a 5 s timeout and a 512 KB
 limit, and only accepts a valid PNG (also inside an ICO). NIRUWEBAPP never
 contacts a site otherwise. `--icon PATH` or `niruwebapp icon ID PATH` sets your
